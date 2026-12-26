@@ -1,0 +1,21 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+CodeBrix.VideoEncoding.Streaming is a live video streaming library for .NET: it
+sends video and sound that an application has already encoded to many viewers at
+once, over HTTP as live WebM and over RTSP.
+CodeBrix.VideoEncoding.Streaming does not incorporate any third-party source
+code into its own assemblies. Its container and network protocol code was
+written for this repository from the published specifications.
+
+Jeremy Ellis and contributors license the CodeBrix.VideoEncoding.Streaming
+project to you under the terms set forth in the LICENSE file, which is located
+at the root of this repository.
+
+If you have any questions about any third-party code or services referenced
+here, or if you believe that any third-party code has been included in
+CodeBrix.VideoEncoding.Streaming in error, please open a new issue at:
+https://github.com/ellisnet/CodeBrix.VideoEncoding.Streaming/issues
+
+================================================================================
+
+END OF THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
