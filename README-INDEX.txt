@@ -10,9 +10,14 @@ are changing this repository itself.
 AGENT-README FILES (consumer documentation, one per NuGet package)
 ------------------------------------------------------------------
   AGENT-README.txt
-      CodeBrix.VideoEncoding.Streaming.MitLicenseForever - live streaming of
-      already-encoded VP8 / VP9 video and Opus sound to many viewers, over HTTP
-      as live WebM and over RTSP, and to other RTSP servers; fully managed.
+      CodeBrix.VideoEncoding.Streaming.MitLicenseForever - overlays (logos,
+      banners, animations) on live video, and video files as live streams.
+      Brings the Core package along.
+  src/CodeBrix.VideoEncoding.Streaming.Core/AGENT-README.txt
+      CodeBrix.VideoEncoding.Streaming.Core.MitLicenseForever - the live stream
+      itself: serving already-encoded VP8 / VP9 video and Opus sound over HTTP(S)
+      and RTSP(S), publishing to RTSP servers, receiving and passing on; fully
+      managed.
 
 MAINTAINER AND EXTRAS
 ---------------------

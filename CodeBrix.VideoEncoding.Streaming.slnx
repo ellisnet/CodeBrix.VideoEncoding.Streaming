@@ -12,7 +12,12 @@
     <File Path="THIRD-PARTY-NOTICES.txt" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="tests/CodeBrix.VideoEncoding.Streaming.Core.Tests/CodeBrix.VideoEncoding.Streaming.Core.Tests.csproj" />
+    <Project Path="tests/CodeBrix.VideoEncoding.Streaming.Drawing.GraphicsCore.Tests/CodeBrix.VideoEncoding.Streaming.Drawing.GraphicsCore.Tests.csproj" />
+    <Project Path="tests/CodeBrix.VideoEncoding.Streaming.Drawing.NoSkia.Tests/CodeBrix.VideoEncoding.Streaming.Drawing.NoSkia.Tests.csproj" />
+    <Project Path="tests/CodeBrix.VideoEncoding.Streaming.Drawing.Tests/CodeBrix.VideoEncoding.Streaming.Drawing.Tests.csproj" />
     <Project Path="tests/CodeBrix.VideoEncoding.Streaming.Tests/CodeBrix.VideoEncoding.Streaming.Tests.csproj" />
   </Folder>
+  <Project Path="src/CodeBrix.VideoEncoding.Streaming.Core/CodeBrix.VideoEncoding.Streaming.Core.csproj" />
   <Project Path="src/CodeBrix.VideoEncoding.Streaming/CodeBrix.VideoEncoding.Streaming.csproj" />
 </Solution>

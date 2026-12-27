@@ -5,6 +5,7 @@
     <AssemblyName>CodeBrix.VideoEncoding.Streaming</AssemblyName>
     <RootNamespace>CodeBrix.VideoEncoding.Streaming</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <!--
@@ -53,7 +54,7 @@
     <Product>CodeBrix.VideoEncoding.Streaming</Product>
     <Title>CodeBrix.VideoEncoding.Streaming</Title>
     <Authors>Jeremy Ellis</Authors>
-    <Description>A live video streaming server library for .NET: takes video and sound that an application has already encoded (VP8 or VP9, with Opus) and lets many people watch at once in VLC and other players, over HTTP as live WebM or over RTSP, or sends it to a media relay. Viewers can join at any time, a slow viewer never holds up the others, and sound stays in step with the picture. Fully managed.</Description>
+    <Description>Live video streaming for .NET: draws overlays (logos, banners, animated captions) onto the pictures of a live stream before they are encoded, and plays CodeBrix Video files into a live stream in real time, one after another or in a loop, with sound and picture in step. Includes the streaming core: live WebM over HTTP, RTSP, and publishing to a media server, for any number of viewers. Works with VP8 and VP9 video and Opus sound.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/ellisnet/CodeBrix.VideoEncoding.Streaming</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ellisnet/CodeBrix.VideoEncoding.Streaming</RepositoryUrl>
@@ -64,11 +65,18 @@
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
     <IsPackable>true</IsPackable>
-    <PackageTags>streaming;live;video;http;rtsp;rtp;webm;vp8;vp9;opus;CodeBrix</PackageTags>
+    <PackageTags>streaming;live;video;overlay;banner;playlist;http;rtsp;webm;vp8;vp9;av1;opus;CodeBrix</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CodeBrix.VideoProcessing.Core.MitLicenseForever" Version="1.0.356.196" />
+    <ProjectReference Include="..\CodeBrix.VideoEncoding.Streaming.Core\CodeBrix.VideoEncoding.Streaming.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.354.1340" />
+    <PackageReference Include="CodeBrix.VideoPlayback.MitLicenseForever" Version="1.0.358.180" />
+    <PackageReference Include="CodeBrix.VideoPlayback.Dav1d.BsdLicenseForever" Version="1.0.358.396" />
+    <PackageReference Include="CodeBrix.Audio.Opus.BsdLicenseForever" Version="1.0.340.1342" />
   </ItemGroup>
 
   <ItemGroup>

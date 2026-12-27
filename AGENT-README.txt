@@ -5,25 +5,22 @@ A Guide for AI Coding Agents - CONSUMING the CodeBrix.VideoEncoding.Streaming.Mi
 
 OVERVIEW
 ========
-CodeBrix.VideoEncoding.Streaming sends live video and sound to many viewers.
-The application supplies packets that are ALREADY ENCODED (VP8 or VP9 video,
-Opus sound); viewers open an address in VLC, a web browser or another player:
-    http://host:8080/path     live WebM over HTTP (HttpLiveServer)
-    rtsp://host:8554/path     RTSP / RTP, VP8 only (RtspLiveServer)
-It can also send the stream to an RTSP server that passes it on, such as a media
-relay (RtspPublisher, VP8 only).
+CodeBrix.VideoEncoding.Streaming adds two things to the live streams of
+CodeBrix.VideoEncoding.Streaming.Core, which it brings along:
 
-The parts:
-    encoder --> LiveStream --+--> HttpLiveServer   many streams, many viewers
-                (one per     +--> RtspLiveServer   the same
-                 programme)  +--> RtspPublisher    to somebody else's server
-                             +--> LiveStream.WriteWebMAsync(Stream), for an
-                                  application with its own web server
-One LiveStream can take several of these ways at once; it is encoded once.
+    OverlayCompositor    draws bitmaps - logos, banners, animated captions -
+                         onto pictures before they are encoded
+    VideoFileStreamer    plays video files into a live stream in real time, one
+                         after another or in a loop
 
-The library never touches a camera, a microphone or an encoder. It is fully
-managed and uses plain sockets: no web framework, no native code, no
-administrator rights.
+    camera or own pictures --> OverlayCompositor --> encoder --> LiveStream
+    video files --> VideoFileStreamer (overlay, encoder and LiveStream inside)
+
+LiveStream, HttpLiveServer, RtspLiveServer, RtspPublisher and SampleClock are in
+the Core package. THIS FILE DOES NOT DESCRIBE THEM: read the AGENT-README.txt of
+the package CodeBrix.VideoEncoding.Streaming.Core.MitLicenseForever for serving,
+publishing, receiving, security, and for feeding a LiveStream from a camera and
+a microphone.
 
 Target framework: .NET 10 or later.
 
@@ -35,378 +32,251 @@ PackageId:  CodeBrix.VideoEncoding.Streaming.MitLicenseForever
 Assembly:   CodeBrix.VideoEncoding.Streaming
 License:    MIT
 
-Dependency (arrives automatically): CodeBrix.VideoProcessing.Core.MitLicenseForever
-(EncodedVideoPacket, VideoCodecIds, FrameRate, the colour enums).
+Dependencies (arrive automatically):
+    CodeBrix.VideoEncoding.Streaming.Core.MitLicenseForever   streams, servers
+    CodeBrix.VideoProcessing.Core.MitLicenseForever           shared video types
+    CodeBrix.Imaging.ApacheLicenseForever                     Image<Rgba32>, Color
+    CodeBrix.VideoPlayback.MitLicenseForever                  containers
+    CodeBrix.VideoPlayback.Dav1d.BsdLicenseForever            AV1 decoder (native
+                                                              libraries included)
+    CodeBrix.Audio.Opus.BsdLicenseForever                     Opus
 
-Encoders that produce exactly what this package takes, added separately:
-    CodeBrix.VideoEncoding.Vpx.BsdLicenseForever     VP8 and VP9
-    CodeBrix.Audio.Opus.BsdLicenseForever            Opus (OpusPacketEncoder)
+A VIDEO ENCODER IS NOT INCLUDED. Add one that implements IVideoEncoder:
+    CodeBrix.VideoEncoding.Vpx.BsdLicenseForever              VP8 and VP9
+
+To draw overlays, add AT MOST ONE of these (they share type names):
+    CodeBrix.Imaging.Drawing.ApacheLicenseForever
+    CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
+    CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever
+Any other library that gives RGBA pixels works as well.
 
 KEY NAMESPACES / USINGS
 =======================
-    using CodeBrix.VideoEncoding.Streaming;           // everything in this
-                                                      // package
-    using CodeBrix.VideoProcessing.Core.Encoding;     // EncodedVideoPacket,
-                                                      // VideoCodecIds
-    using CodeBrix.VideoProcessing.Core.Media;        // FrameRate, colour enums
-    using System.Net;                                 // IPAddress, IPEndPoint
+    using CodeBrix.VideoEncoding.Streaming;        // everything in this package
+    using CodeBrix.VideoEncoding.Streaming.Core;   // LiveStream, servers, ...
+    using CodeBrix.VideoProcessing.Core.Encoding;  // VideoEncoderRequest,
+                                                   // IVideoEncoder, VideoCodecIds
+    using CodeBrix.VideoProcessing.Core.Frames;    // VideoFrameData, VideoPlane
+    using CodeBrix.VideoProcessing.Core.Media;     // FrameRate, VideoColorMatrix
+    using CodeBrix.Imaging;                        // Image, Color
+    using CodeBrix.Imaging.PixelFormats;           // Rgba32
 
 CORE API REFERENCE
 ==================
 
-LiveStreamOptions
------------------
-    string Name = "Live"                  title shown by players
-    string VideoCodecId = VideoCodecIds.Vp8      or VideoCodecIds.Vp9
-    int Width, int Height                 REQUIRED; fixed for the stream's life
-    FrameRate FrameRate                   information for players only
-    VideoColorMatrix ColorMatrix; VideoColorRange ColorRange;
-    VideoColorPrimaries ColorPrimaries; VideoColorTransfer ColorTransfer
-                                          written to WebM; Unspecified = left out.
-                                          See COLOURS
-    ReadOnlyMemory<byte> OpusHeader       the "OpusHead" bytes of the sound
-                                          (OpusPacketEncoder.IdentificationHeader)
-                                          empty = the stream has NO sound
-    TimeSpan MinKeyFrameRequestInterval   1 s    (0 .. 1 h)
-    TimeSpan MaxViewerBacklog             5 s    (100 ms .. 1 h)
-    TimeSpan ViewerTimeout                15 s   (100 ms .. 1 h)
-    TimeSpan InterleaveDelay              150 ms (0 .. 5 s)
-    Checked and copied by the LiveStream constructor.
+OverlayCompositor : IDisposable
+-------------------------------
+    OverlayCompositor(VideoColorMatrix colorMatrix = VideoColorMatrix.Bt601)
+        The matrix of the PICTURES. Bt601 for VP8, always; Bt709 is the only
+        other one accepted.
+    VideoColorMatrix ColorMatrix { get; }
+    OverlayLayer AddLayer(int order = 0)
+    bool RemoveLayer(OverlayLayer layer)      false = not one of its layers
+    IReadOnlyList<OverlayLayer> Layers        lowest first; a snapshot
+    VideoFrameData Compose(in VideoFrameData frame, TimeSpan streamTime)
+        For encoder.Encode(...). The frame given in is not changed. The result
+        lies in memory of the compositor and is valid UNTIL THE NEXT CALL. When
+        no layer shows anything, the same frame comes back without a copy.
+    void Compose(Span<byte> y, int yStride, Span<byte> u, int uStride,
+                 Span<byte> v, int vStride, int width, int height,
+                 TimeSpan streamTime)
+        The same in the caller's own writable planes, in place.
+    void Dispose()                            removes the layers, ends animations
 
-LiveStream : IDisposable
+    Pictures are 8-bit I420, limited range; odd widths and heights are fine.
+    Anything else is refused with ArgumentException. Convert NV12 or YUY2 before.
+    streamTime goes to animation callbacks; use the picture's capture time.
+    Call Compose from one thread at a time. One compositor per stream.
+
+OverlayLayer (from AddLayer)
+----------------------------
+    void Update(ReadOnlySpan<byte> rgba, int width, int height)
+        4 bytes per pixel R, G, B, A; STRAIGHT alpha; rows top to bottom, tightly
+        packed. Prepared inside the call; afterwards the buffer is yours again.
+    void Update(Image<Rgba32> image)          the same from CodeBrix.Imaging
+    void Animate(int width, int height, OverlayDraw draw)
+    void Clear()                              shows nothing, ends an animation
+    int X, int Y                              top left corner in picture pixels;
+                                              may be negative or outside
+    void MoveTo(int x, int y)                 both at once, never half a move
+    float Opacity = 1                         0 .. 1
+    bool IsVisible = true
+    int Order                                 higher = on top; equal = the later
+                                              added one on top
+    int Width, int Height                     of the bitmap shown; 0 = none
+    Exception LastDrawError                   null after a successful frame
+    event EventHandler<OverlayDrawFailedEventArgs> DrawFailed
+                                              { Exception Error; TimeSpan StreamTime }
+    Bitmaps are 1 to 16384 pixels wide and high.
+
+    delegate void OverlayDraw(Span<byte> rgba, int width, int height,
+                              TimeSpan streamTime)
+
+VideoFileStreamer : IDisposable, IAsyncDisposable
+-------------------------------------------------
+    VideoFileStreamer(string file, VideoFileStreamerOptions options)
+    VideoFileStreamer(IEnumerable<string> files, VideoFileStreamerOptions options)
+        Opens the first file (its size, rate and sound shape the stream) and
+        creates the encoder. Throws when that file cannot be opened.
+    LiveStream Stream { get; }                give it to servers and publishers
+    void Start()                              from the first file
+    void Pause(), void Resume()               still picture and silence; viewers
+                                              stay, overlays stay alive
+    Task StopAsync()                          the stream stays open; Start()
+                                              begins again from the first file
+    VideoFileStreamerState State              Stopped, Playing, Paused, Ended,
+                                              Failed
+    Task Completion                           the last file has ended, or disposed;
+                                              faults when the stream has Failed
+    Exception Error                           when Failed
+    string CurrentFile                        opened last; seen up to 1 s later
+    long PicturesEncoded, long PicturesDropped
+    event EventHandler<VideoFileFailedEventArgs> FileFailed
+                                              { string File; Exception Error }
+    void Dispose(), ValueTask DisposeAsync()  end the stream, dispose the encoder
+
+VideoFileStreamerOptions
 ------------------------
-    LiveStream(LiveStreamOptions options)
-        ArgumentNullException / ArgumentException (ParamName = the option)
-    void WriteVideo(in EncodedVideoPacket packet, TimeSpan captureTime)
-        Every packet of the encoder, in order, none left out. The packet's own
-        Timestamp is NOT used. ArgumentException for an empty packet.
-    void WriteAudio(ReadOnlyMemory<byte> opusPacket, TimeSpan captureTime)
-        captureTime = capture time of the packet's first sample; see SampleClock.
-        InvalidOperationException when OpusHeader was empty; ArgumentException
-        when the bytes are not an Opus packet.
-    bool TakeKeyFrameRequest()
-        Call once per frame; pass the result to Encode(frame, forceKeyFrame).
-        Asking takes the request away.
-    void RequestKeyFrame()                as if a viewer had joined
-    int ViewerCount; bool HasViewers; bool IsCompleted
-    IReadOnlyList<StreamViewer> GetViewers()      a snapshot
-    event EventHandler<StreamViewerEventArgs> ViewerConnected, ViewerDisconnected
-        Background thread, never under a lock; exceptions are ignored. The
-        viewer gets nothing until the ViewerConnected handlers have returned.
-    Task WriteWebMAsync(Stream destination, CancellationToken cancellationToken)
-        One viewer on a stream of yours; content type video/webm. Ends normally
-        when the stream completes or the viewer is disconnected. Throws
-        OperationCanceledException (your token), TimeoutException (destination
-        accepted nothing for ViewerTimeout), InvalidOperationException (stream
-        already completed), or what the destination throws. Flushes after every
-        write; does not close the destination.
-    void Complete()
-        Viewers get what is queued, then their connections close. Returns at
-        once. Later WriteVideo / WriteAudio calls are ignored, so capture
-        threads may still be running.
-    void Dispose()                        the same as Complete()
+    Func<VideoEncoderRequest, IVideoEncoder> CreateEncoder         REQUIRED
+    string VideoCodecId = VideoCodecIds.Vp8   what that encoder makes
+    OverlayCompositor Overlay                 same ColorMatrix as below; not
+                                              disposed by the streamer
+    bool Loop = false
+    string Name = "Live"
+    int Width, int Height = 0                 0 = as the first file; set both
+    FrameRate FrameRate                       unspecified = as the first file
+    VideoColorMatrix ColorMatrix = Bt601      or Bt709 (not for VP8)
+    Color BackgroundColor = Color.Black       beside and behind the picture
+    StreamSoundMode Sound = Auto              Auto   = if the first file has sound
+                                              Always = silence where there is none
+                                              Never
+    int SoundBitrate = 96000                  6000 .. 510000; always stereo Opus
 
-    Threads: every member may be called from any thread. WriteVideo and
-    WriteAudio never wait for a viewer or for the network.
-    Memory: packet bytes are shared by all viewers and NOT copied. Do not change
-    or reuse them after the call.
-
-SampleClock
------------
-    SampleClock(int sampleRate)           the CAPTURE rate
-    void AddCaptured(TimeSpan firstSampleTime, int frameCount)
-        for every block given to the audio encoder, in order; frameCount =
-        samples per channel
-    TimeSpan GetCaptureTime(long position, int positionRate)
-        e.g. GetCaptureTime(opusPacket.FirstSample, 48000). Opus positions
-        always count at 48000, whatever the capture rate.
-        InvalidOperationException before the first AddCaptured.
-    One clock per audio encoder: both must count from the same first sample.
-
-LiveServerOptions
------------------
-    IPAddress ListenAddress = IPAddress.Loopback    THIS COMPUTER ONLY.
-                                          Any = all IPv4 networks; IPv6Any = all
-                                          IPv6 and IPv4 networks
-    int? Port                             null = 8080 (HTTP) / 8554 (RTSP);
-                                          0 = any free port (read LocalEndPoint)
-    int MaxViewers = 16                   per server, over all its streams
-    string UserName, Password             both or neither; null = open. HTTP
-                                          Basic, RTSP Digest
-    string Realm = "Live video"
-    Func<StreamAccessRequest, bool> AllowConnection
-                                          asked after the log-in; an exception
-                                          means no. Background thread, possibly
-                                          several at once. RTSP asks once per
-                                          connection and stream
-    RTSP only:
-    int MaxPacketSize = 1200              whole RTP packet, 256..65000 bytes
-    int UdpPort = 0                       even; the next port is used too;
-                                          0 = any free pair
-    bool AllowUdp = true                  false: players use TCP
-    Checked and copied by the server constructor (ArgumentException names the
-    option).
-
-StreamAccessRequest
--------------------
-    IPEndPoint RemoteEndPoint; string Path; string Query (raw, "" when none);
-    string UserAgent ("" when none)
-
-HttpLiveServer, RtspLiveServer : IDisposable, IAsyncDisposable
---------------------------------------------------------------
-    HttpLiveServer(LiveServerOptions options = null)
-    RtspLiveServer(LiveServerOptions options = null)
-    void AddStream(string path, LiveStream stream)
-        Before or after Start. Leading slash optional; case matters; one stream
-        per path (ArgumentException). RtspLiveServer: NotSupportedException for
-        VP9 video and for Opus with more than two channels.
-    bool RemoveStream(string path)        disconnects its viewers on this
-                                          server; the stream itself goes on
-    void Start()                          SocketException when a port is in use;
-                                          InvalidOperationException when running
-    Task StopAsync()                      orderly end of all connections; the
-                                          server can be started again
-    IPEndPoint LocalEndPoint              null while not running
-    bool IsRunning
-    void Dispose()                        cuts everything, does not wait
-    ValueTask DisposeAsync()              StopAsync, then disposed
-    A server never disposes or completes a stream.
-
-StreamViewer
-------------
-    long Id; ViewerTransport Transport; IPEndPoint RemoteEndPoint (null for
-    WriteWebMAsync); string Path (null for WriteWebMAsync);
-    DateTimeOffset ConnectedAt; long BytesSent
-    int SkipCount                         how often it fell too far behind
-    void Disconnect()
-
-ViewerTransport:  ApplicationStream, Http, RtspUdp, RtspTcp, RtspPublish
-StreamViewerEventArgs:  StreamViewer Viewer
-
-RtspPublisher : IDisposable, IAsyncDisposable
----------------------------------------------
-    RtspPublisher(LiveStream stream, string address,
-                  RtspPublisherOptions options = null)
-        address: rtsp://host:port/path, or rtsps:// for TLS. Default ports 554
-        and 322. A user name and password may be in it (percent-encoded).
-        NotSupportedException for VP9 video and for Opus with more than two
-        channels; ArgumentException for an address or option that cannot work.
-    void Start()                          connects in the background, and again
-                                          after every loss.
-                                          InvalidOperationException when running
-    Task StopAsync()                      says goodbye to the server and closes;
-                                          can be started again
-    RtspPublisherState State              Stopped, Connecting, Publishing,
-                                          Waiting (before the next attempt),
-                                          Failed (given up)
-    RtspPublishException LastError        why the last attempt failed or the
-                                          connection was lost; null once the
-                                          server takes the stream. Message is
-                                          fit for a user; int StatusCode = the
-                                          server's RTSP code, or 0
-    event EventHandler StateChanged       background thread
-    string Address                        without user name and password
-    void Dispose()                        does not wait
-    ValueTask DisposeAsync()              StopAsync, then disposed
-
-    To the stream the server is one viewer (ViewerTransport.RtspPublish) while
-    the connection lasts: HasViewers is true, a key frame is requested, and
-    MaxViewerBacklog and ViewerTimeout apply. The publisher stops by itself when
-    the stream completes. It never disposes the stream.
-    Failed follows a refused log-in or path (401, 403), or any failure when
-    AutoReconnect is false.
-
-RtspPublisherOptions
---------------------
-    string UserName, Password             win over those in the address
-    bool UseUdp = false                   media inside the RTSP connection; true
-                                          is for local networks only and not
-                                          possible with rtsps://
-    int MaxPacketSize = 1200              256..65000 bytes
-    TimeSpan ConnectTimeout               10 s, until the server is ready
-    bool AutoReconnect = true
-    TimeSpan ReconnectDelay               1 s, doubled after every failure in a
-                                          row, up to ...
-    TimeSpan MaxReconnectDelay            30 s
-    RemoteCertificateValidationCallback ServerCertificateCheck
-                                          rtsps:// only; null = what the
-                                          operating system trusts
-
-TIME
-====
-captureTime may come from any clock that never goes backwards - Stopwatch time,
-for example - as long as video and sound use THE SAME ONE. The first packet
-written becomes the stream's zero.
-
-Do not use "frame number / frame rate" as the capture time of a real camera: it
-does not keep its nominal rate, and sound and picture would drift apart. That is
-also why the encoder's own packet timestamps are ignored.
-
-Sound times are smoothed: they run on by the exact length of each packet and are
-steered, unnoticeably, toward the capture times. So jitter in capture times does
-no harm, and the different speeds of the microphone's and the computer's clocks
-are taken care of. A real gap in the sound (a device that restarted) is followed
-after three packets.
-
-The encoder's warm-up (pre-skip in the Opus header) is accounted for by the
-library. Do not subtract it.
-
-COLOURS
-=======
-VP8 knows one colour matrix, BT.601, and one ordinary range, limited. Encode VP8
-from frames in that form (and set ColorMatrix = Bt601, ColorRange = Limited).
-Over HTTP a WebM tag can announce another matrix; over RTSP nothing can, and
-players then show slightly wrong colours. VP9 carries its own matrix: Bt709 is
-usual for HD.
-
-KEY FRAMES AND VIEWERS
-======================
-* A viewer gets nothing but the header until the next key frame, then
-  everything. Its joining causes a key frame request; with an encoder that obeys
-  TakeKeyFrameRequest it starts about one frame later.
-* People watching a PUBLISHED stream join at the other server, which does not ask
-  for key frames. They wait for the next regular one: set the encoder to at
-  least one key frame every 2 to 4 seconds.
-* An encoder that cannot force key frames works too: give it a regular key frame
-  interval; viewers wait for the next one.
-* However many viewers join, a key frame is asked for at most once per
-  MinKeyFrameRequestInterval.
-* Over RTSP, a player's report of lost packets causes a request as well, so the
-  picture repairs itself.
-* A viewer more than MaxViewerBacklog behind loses what is queued and goes on
-  from the next key frame (SkipCount goes up). It sees a jump, not a growing
-  delay.
-
-SECURITY
+OVERLAYS
 ========
-* The default listens on this computer only. Opening it is one explicit setting.
-* NOTHING THE SERVERS SEND IS ENCRYPTED. HTTP Basic also shows the password to anybody who can
-  listen in; RTSP Digest does not, but the video is still in the clear. Beyond a
-  trusted network, keep the server on the loopback address and put a TLS proxy
-  or tunnel in front of the HTTP server.
-* RtspPublisher encrypts with rtsps:// addresses only. Many servers ask for the
-  password in the Basic form, which plain rtsp:// shows to anybody on the way.
-  For a server with a self-made certificate, compare its hash in
-  ServerCertificateCheck; do not simply return true.
-* Behind a proxy, RemoteEndPoint is the proxy's address, and one proxy address
-  shares the limit on connections that are not watching yet.
-* RTSP media over UDP only goes to the address the RTSP connection came from.
+Threads. Every member of OverlayLayer may be used from any thread at any time. A
+picture shows the old bitmap or the new one, never parts of both.
+
+Animation. The callback runs on one background thread per layer, always the same
+one, so drawing objects that belong to a thread (a graphics context) can be
+created in the first call and kept. The buffer is transparent at the start of
+each call and must not be kept. Each composed picture asks for a frame; it is
+seen on the next picture after it is finished. A slow callback leaves out times
+and never delays the video: until it is done, the last frame stays. An exception
+is reported by DrawFailed and LastDrawError, and the callback is called again for
+the next picture. Update, Clear, RemoveLayer and Dispose end an animation and
+WAIT for a running callback; what it draws with may be disposed afterwards.
+
+An animation gets frames only while pictures are composed and the layer is
+visible.
+
+VIDEO FILES
+===========
+Files: WebM (AV1 + Opus), .cbv (AV1 + Vorbis), .cbvmaster (AV1 + FLAC or silent,
+optionally with an alpha plane), 8, 10 or 12 bits, 4:2:0, 4:2:2, 4:4:4 or grey.
+Nothing has to be registered and no audio device is opened.
+
+Colours are converted from the file's matrix and range to the stream's. High
+dynamic range is not tone-mapped. Pictures keep their proportions; what they do
+not fill has the background colour, which also shows through transparent parts.
+
+Several files. All become one stream with one size. Each begins exactly where the
+one before ended, to the sample, so nothing drifts and time never goes back. The
+IEnumerable is read about a second ahead and anew for each round of a loop: an
+iterator can decide what comes next, or go on for ever.
+
+    IEnumerable<string> Playlist()
+    {
+        while (true) yield return schedule.NextFile();
+    }
+
+Falling behind. Pictures are left out before encoding and counted in
+PicturesDropped; sound never is. While nobody watches, nothing is converted or
+encoded, and the files go on.
+
+Failures. A file that cannot be read raises FileFailed, and the next one follows.
+When a whole round gives nothing, or the encoder throws, the stream ends:
+State = Failed, Error, and Completion faults.
 
 COMPLETE EXAMPLES
 =================
 
-Live video and sound, over HTTP and RTSP
-----------------------------------------
+Files in a loop, with a logo, over HTTP
+---------------------------------------
     using System;
-    using System.Net;
-    using System.Threading.Tasks;
-    using CodeBrix.Audio.Opus;
+    using CodeBrix.Imaging;
+    using CodeBrix.Imaging.PixelFormats;
     using CodeBrix.VideoEncoding.Streaming;
+    using CodeBrix.VideoEncoding.Streaming.Core;
     using CodeBrix.VideoEncoding.Vpx;
-    using CodeBrix.VideoProcessing.Core.Encoding;
-    using CodeBrix.VideoProcessing.Core.Frames;
-    using CodeBrix.VideoProcessing.Core.Media;
 
-    public sealed class Broadcaster : IAsyncDisposable
+    using var overlay = new OverlayCompositor();
+    OverlayLayer logo = overlay.AddLayer(order: 10);
+    using (Image<Rgba32> image = Image.Load<Rgba32>("logo.png")) logo.Update(image);
+    logo.MoveTo(24, 24);
+
+    await using var streamer = new VideoFileStreamer(new[] { "a.webm", "b.cbv" }, new VideoFileStreamerOptions
     {
-        private readonly OpusPacketEncoder opus = new OpusPacketEncoder(
-            1, 48000, new OpusEncoderOptions { Bitrate = 64_000, Profile = OpusEncodingProfile.Voice });
-        private readonly SampleClock sampleClock = new SampleClock(48000);
-        private readonly Vp8Encoder encoder;
-        private readonly LiveStream stream;
-        private readonly HttpLiveServer http;
-        private readonly RtspLiveServer rtsp;
-
-        public Broadcaster(int width, int height)
+        Loop = true,
+        Overlay = overlay,
+        Sound = StreamSoundMode.Always,
+        Width = 1280,
+        Height = 720,
+        CreateEncoder = request => new Vp8Encoder(request, new Vp8EncoderOptions
         {
-            var rate = new FrameRate(30, 1);
-            encoder = new Vp8Encoder(
-                new VideoEncoderRequest { Width = width, Height = height, FrameRate = rate, MaxKeyFrameInterval = 120 },
-                new Vp8EncoderOptions
-                {
-                    Deadline = VpxDeadline.Realtime,
-                    RateMode = VpxRateMode.ConstantBitrate,
-                    TargetBitrateKbps = 2500,
-                    BufferSizeMs = 1000, BufferInitialMs = 500, BufferOptimalMs = 600,
-                });
-            stream = new LiveStream(new LiveStreamOptions
-            {
-                Name = "Workshop",
-                Width = width, Height = height, FrameRate = rate,
-                ColorMatrix = VideoColorMatrix.Bt601, ColorRange = VideoColorRange.Limited,
-                OpusHeader = opus.IdentificationHeader,
-            });
-            http = new HttpLiveServer(new LiveServerOptions { ListenAddress = IPAddress.Any });
-            rtsp = new RtspLiveServer(new LiveServerOptions { ListenAddress = IPAddress.Any });
-            http.AddStream("/workshop", stream);
-            rtsp.AddStream("/workshop", stream);
-            http.Start();
-            rtsp.Start();
-        }
+            Deadline = VpxDeadline.Realtime,
+            RateMode = VpxRateMode.ConstantBitrate,
+            TargetBitrateKbps = 2500,
+        }),
+    });
+    streamer.FileFailed += (_, e) => Console.WriteLine($"{e.File}: {e.Error.Message}");
 
-        // Camera thread.
-        public void OnPicture(in VideoFrameData frame, TimeSpan captureTime)
-        {
-            encoder.Encode(frame, forceKeyFrame: stream.TakeKeyFrameRequest());
-            while (encoder.TryReadPacket(out EncodedVideoPacket packet)) stream.WriteVideo(packet, captureTime);
-        }
+    await using var http = new HttpLiveServer();
+    http.AddStream("/show", streamer.Stream);      // http://localhost:8080/show
+    http.Start();
+    streamer.Start();
+    Console.ReadLine();
 
-        // Microphone thread. firstSampleTime is on the same clock as captureTime.
-        public void OnSound(float[] monoSamples, TimeSpan firstSampleTime)
-        {
-            sampleClock.AddCaptured(firstSampleTime, monoSamples.Length);
-            opus.Encode(monoSamples);
-            while (opus.TryReadPacket(out OpusPacket packet))
-                stream.WriteAudio(packet.Data, sampleClock.GetCaptureTime(packet.FirstSample, 48000));
-        }
+An animated banner with CodeBrix.Imaging.Drawing
+------------------------------------------------
+    using CodeBrix.Imaging;
+    using CodeBrix.Imaging.Drawing;
+    using CodeBrix.VideoEncoding.Streaming;
 
-        // Call it after the camera and the microphone have stopped.
-        public async ValueTask DisposeAsync()
-        {
-            stream.Complete();
-            await http.DisposeAsync();
-            await rtsp.DisposeAsync();
-            encoder.Dispose();
-            opus.Dispose();
-        }
-    }
-
-With a web server of your own (ASP.NET Core)
---------------------------------------------
-    app.MapGet("/live", async (HttpContext context) =>
+    var session = new DrawingSession(new DrawingSessionOptions
     {
-        context.Response.ContentType = "video/webm";
-        context.Response.Headers.CacheControl = "no-store";
-        await stream.WriteWebMAsync(context.Response.Body, context.RequestAborted);
+        CalibrationSize = new Size(1280, 200),
+        LayerOpacity = 255,
+    });
+    var shapes = session.AddLayer("Banner", Color.White);
+
+    OverlayLayer banner = overlay.AddLayer();
+    banner.Y = 520;
+    banner.Animate(1280, 200, (rgba, width, height, time) =>
+    {
+        shapes.Clear();
+        session.DrawRectangle(0, 0, 1280, 200, filled: true,
+            color: Color.FromRgba(20, 60, 160, 160));
+        session.DrawCircle(100 + (float)(time.TotalSeconds % 10 * 108), 100, 40,
+            filled: true, color: Color.White);
+
+        // includeBackground: false is ESSENTIAL. The default, true, fills the
+        // drawing's background first; the banner is then opaque everywhere and
+        // hides the video.
+        session.ExportPixels(rgba, new Size(width, height), includeBackground: false);
     });
 
-Sending the stream to a media relay
------------------------------------
-    await using var publisher = new RtspPublisher(
-        stream,
-        "rtsps://relay.example.com/workshop",
-        new RtspPublisherOptions { UserName = "camera", Password = password });
-    publisher.StateChanged += (_, _) =>
-        Console.WriteLine($"{publisher.State} {publisher.LastError?.Message}");
-    publisher.Start();
+    // At the end, in this order:
+    overlay.RemoveLayer(banner);                    // waits for the callback
+    session.Dispose();
 
-Deciding who may watch
-----------------------
-    var options = new LiveServerOptions
-    {
-        ListenAddress = IPAddress.Any,
-        UserName = "viewer", Password = password,
-        MaxViewers = 5,
-        AllowConnection = request => request.RemoteEndPoint.Address.ToString().StartsWith("192.168.", StringComparison.Ordinal),
-    };
-
-Saving work while nobody watches
---------------------------------
-    if (stream.HasViewers)
-    {
-        encoder.Encode(frame, stream.TakeKeyFrameRequest());
-        while (encoder.TryReadPacket(out EncodedVideoPacket packet)) stream.WriteVideo(packet, captureTime);
-    }
+Camera pictures with an overlay
+-------------------------------
+    // For every captured picture, 8-bit I420, BT.601, limited range:
+    encoder.Encode(overlay.Compose(frame, captureTime),
+        forceKeyFrame: stream.TakeKeyFrameRequest());
+    while (encoder.TryReadPacket(out EncodedVideoPacket packet))
+        stream.WriteVideo(packet, captureTime);
 
 MINIMUM VIABLE PROJECT TEMPLATE
 ===============================
@@ -416,136 +286,72 @@ MINIMUM VIABLE PROJECT TEMPLATE
         <TargetFramework>net10.0</TargetFramework>
       </PropertyGroup>
       <ItemGroup>
-        <PackageReference Include="CodeBrix.VideoEncoding.Streaming.MitLicenseForever" Version="*" />
-        <PackageReference Include="CodeBrix.VideoEncoding.Vpx.BsdLicenseForever" Version="*" />
+        <!-- use the latest version of each -->
+        <PackageReference Include="CodeBrix.VideoEncoding.Streaming.MitLicenseForever" Version="..." />
+        <PackageReference Include="CodeBrix.VideoEncoding.Vpx.BsdLicenseForever" Version="..." />
       </ItemGroup>
     </Project>
 
-    using System;
-    using System.Diagnostics;
-    using System.Threading.Tasks;
-    using CodeBrix.VideoEncoding.Streaming;
-    using CodeBrix.VideoEncoding.Vpx;
-    using CodeBrix.VideoProcessing.Core.Encoding;
-    using CodeBrix.VideoProcessing.Core.Frames;
-    using CodeBrix.VideoProcessing.Core.Media;
-
-    const int width = 320, height = 240;
-    var rate = new FrameRate(25, 1);
-    using var stream = new LiveStream(new LiveStreamOptions { Width = width, Height = height, FrameRate = rate });
-    await using var server = new HttpLiveServer();
-    server.AddStream("/test", stream);
-    server.Start();
-    Console.WriteLine($"Open http://{server.LocalEndPoint}/test in VLC.");
-
-    using var encoder = new Vp8Encoder(
-        new VideoEncoderRequest { Width = width, Height = height, FrameRate = rate },
-        new Vp8EncoderOptions { Deadline = VpxDeadline.Realtime });
-    var clock = Stopwatch.StartNew();
-    var grey = new byte[width * height / 4];
-    Array.Fill(grey, (byte)128);
-    for (int i = 0; i < 25 * 60; i++)
-    {
-        var luma = new byte[width * height];
-        for (int n = 0; n < luma.Length; n++) luma[n] = (byte)(n % width + i * 2);
-        TimeSpan captureTime = clock.Elapsed;
-        encoder.Encode(
-            VideoFrameData.CreateI420(
-                width, height,
-                VideoPlane.FromArray(luma, width, height),
-                VideoPlane.FromArray(grey, width / 2, height / 2),
-                VideoPlane.FromArray(grey, width / 2, height / 2),
-                captureTime, i),
-            stream.TakeKeyFrameRequest());
-        while (encoder.TryReadPacket(out EncodedVideoPacket packet)) stream.WriteVideo(packet, captureTime);
-        await Task.Delay(40);
-    }
+Program.cs: the first example above.
 
 PERFORMANCE TIPS
 ================
-* Encoding is the expensive part; another viewer costs only network bandwidth:
-  bitrate x viewers. Set MaxViewers to what the upload can carry.
-* Encode for real time (no look-ahead, constant bitrate, a rate buffer of about
-  a second): packets then come out at once, and key frames do not cause bursts.
-* A key frame at least every few seconds helps viewers that lost data; viewers
-  joining here do not need it, viewers of a published stream do.
-* With many viewers and a small upload, publish to a relay: the upload then
-  carries the stream once.
-* Use HasViewers to stop encoding while nobody watches.
-* Lower MaxViewerBacklog for less worst-case delay, at the price of more jumps
-  on bad connections.
-* Most of the delay a viewer sees is the player's own buffer (in VLC: network
-  caching), not this library.
+- Update prepares the bitmap; Compose then touches only the rows and columns it
+  covers. Call Update when the content changes, not for every picture.
+- To move, fade or hide a bitmap, set X, Y, Opacity or IsVisible. That costs
+  nothing; a new bitmap with the same content does.
+- Give a small caption a small bitmap and place it, instead of a bitmap as large
+  as the picture. Drawing it is usually the largest cost.
+- Set up the encoder for live use (for VP8: VpxDeadline.Realtime and a constant
+  bit rate).
+- Files that already have the stream's size need no scaling.
 
 COMMON PITFALLS TO AVOID
 ========================
-* Expecting other computers to connect with default options - set ListenAddress,
-  and open the firewall.
-* Different clocks for video and sound, or the encoder's packet times as capture
-  times - use one Stopwatch-like clock for both. Sound whose times lie before
-  the stream's start is dropped entirely.
-* Not passing TakeKeyFrameRequest to the encoder - new viewers then wait for the
-  next regular key frame, and with none coming see nothing.
-* Calling TakeKeyFrameRequest more than once per frame - the second answer is
-  false, and the request is lost if only that one reaches the encoder.
-* Leaving out video packets ("nobody will notice") - every later picture depends
-  on them until the next key frame.
-* Reusing the packet's array after WriteVideo or WriteAudio.
-* Changing the picture size in mid-stream - complete the stream and start a new
-  one.
-* VP9 with RtspLiveServer or RtspPublisher - NotSupportedException; use VP8, or
-  HTTP.
-* A publisher that stays in Waiting - read LastError. Typical: the server does
-  not run, the path is not configured there, or somebody else publishes to it.
-* BT.709 frames in a VP8 encoder - see COLOURS.
-* A player that cannot open rtsp:// at all - some VLC builds come without RTSP
-  support; use the HTTP address.
-* Long work or a blocking dialog in ViewerConnected or AllowConnection - it holds
-  up that viewer.
-* Waiting for StopAsync inside a ViewerConnected handler with .Wait() - it waits
-  for the very connection that is waiting. Do not block, or call Dispose().
-* More than about 40 Mbit/s over RTSP with UDP - a viewer is not sent more than
-  that, so it would keep skipping; use HTTP or RTSP over TCP.
+- ExportPixels without includeBackground: false: the banner hides the video.
+- Premultiplied alpha given to Update: edges get dark. Straight alpha is needed.
+- An overlay for Bt709 with a VP8 stream, or the other way round: colours are
+  slightly wrong. VP8 is always Bt601. VideoFileStreamer refuses a mismatch.
+- Keeping the result of Compose: it is overwritten by the next call.
+- Calling Compose for two streams with one compositor: use one for each.
+- Waiting for StopAsync inside FileFailed: it can never complete there. Call it
+  without waiting.
+- Disposing the overlay before the streamer: the overlay disappears from the last
+  pictures. Dispose the streamer first.
+- Making a LiveStream for VideoFileStreamer: it makes its own; use Stream.
+- An encoder with other sizes than the request: refused. Use the request as it
+  is, and change only what concerns quality and speed.
+- A list whose FIRST file has no sound, with Sound = Auto: the stream has no
+  sound at all. Set StreamSoundMode.Always for mixed lists.
 
 WHAT THIS PACKAGE DOES NOT DO
 =============================
-* No capture, no encoding, no transcoding, no recording to files.
-* No TLS in the servers.
-* No HLS, DASH or WebRTC; no multicast. A media relay may offer them.
-* No publishing over RTMP, SRT or WHIP: RTSP only.
-* No AV1, H.264 or H.265; no sound codec but Opus.
-* No pause and no rewind: every viewer sees the present.
-* No change of picture size within a stream.
+- No video encoder, no camera, no microphone.
+- No drawing and no text: overlays come as pixels.
+- No MP4, H.264, H.265 or AAC files. No seeking inside a file.
+- No tone mapping of high dynamic range, no surround sound.
+- No overlay on NV12, YUY2 or deep-colour pictures.
+- Servers, publishing and receiving are described in the Core package.
 
 WORKING EXAMPLES ON GITHUB
 ==========================
-    https://github.com/ellisnet/CodeBrix.VideoEncoding.Streaming/tree/main/tests/CodeBrix.VideoEncoding.Streaming.Tests
-
-    EndToEndDecode.cs             real VP8, VP9 and Opus encoders to both
-                                  servers, received and decoded
-    LiveStreamTests.cs            writing, key frame requests, slow viewers,
-                                  events, WriteWebMAsync
-    HttpLiveServerTests.cs        viewers joining late, passwords, access
-                                  callback, limits, stopping
-    RtspLiveServerTests.cs        UDP and TCP, log-in, loss, time-outs, both
-                                  servers with one stream
-    RtspPublisherTests.cs         publishing over TCP, UDP and TLS, log-in,
-                                  reconnecting, refusals
-    SampleClockTests.cs           sample positions to capture times
-    LiveStreamOptionsTests.cs / LiveServerOptionsTests.cs   every refused option
+https://github.com/ellisnet/CodeBrix.VideoEncoding.Streaming/tree/main/tests
+    CodeBrix.VideoEncoding.Streaming.Tests/
+        OverlayCompositorTests.cs, OverlayLayerTests.cs     overlays, animation
+        VideoFileStreamerTests.cs                           files, loops, pause
+    Shared/Drawing/AnimatedBanner.cs                        one banner for all three
+                                                            Drawing packages
 
 QUICK REFERENCE CARD
 ====================
-    new LiveStream(new LiveStreamOptions { Width, Height, OpusHeader, ... })
-    encoder.Encode(frame, stream.TakeKeyFrameRequest())
-    stream.WriteVideo(packet, captureTime)
-    clock.AddCaptured(firstSampleTime, frameCount)
-    stream.WriteAudio(p.Data, clock.GetCaptureTime(p.FirstSample, 48000))
-    stream.HasViewers / .ViewerCount / .GetViewers()
-    new HttpLiveServer(new LiveServerOptions { ListenAddress = IPAddress.Any })
-    new RtspLiveServer(new LiveServerOptions { ListenAddress = IPAddress.Any })
-    server.AddStream("/path", stream); server.Start(); server.LocalEndPoint
-    stream.WriteWebMAsync(destination, token)      your own web server
-    new RtspPublisher(stream, "rtsp://host:8554/path", options).Start()
-    stream.Complete(); await server.StopAsync()
-================================================================================
+    using var overlay = new OverlayCompositor();            // Bt601
+    OverlayLayer layer = overlay.AddLayer(order);
+    layer.Update(rgba, w, h);  layer.Update(image);
+    layer.MoveTo(x, y);  layer.Opacity = 0.5f;  layer.IsVisible = false;
+    layer.Animate(w, h, (rgba, w, h, time) => { ... });  layer.Clear();
+    encoder.Encode(overlay.Compose(frame, time), stream.TakeKeyFrameRequest());
+
+    await using var s = new VideoFileStreamer(files, new VideoFileStreamerOptions
+        { CreateEncoder = r => new Vp8Encoder(r, ...), Loop = true, Overlay = overlay });
+    server.AddStream("/path", s.Stream);
+    s.Start();  s.Pause();  s.Resume();  await s.StopAsync();  await s.Completion;

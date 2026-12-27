@@ -5,29 +5,39 @@ package
 ================================================================================
 
 This repository ships no sample applications, demos or command-line tools.
-Exactly one project is packable - src/CodeBrix.VideoEncoding.Streaming - and
-everything else listed below exists only to test or document it. None of it is
-included in the CodeBrix.VideoEncoding.Streaming.MitLicenseForever package.
+The two projects under src/ are packable, and everything else listed below exists
+only to test or document them. None of it is included in a package.
 
-For runnable, compilable usage of the library, read the test project: the
-"WORKING EXAMPLES ON GITHUB" section of AGENT-README.txt maps each feature area
-to the test file that exercises it.
+For runnable, compilable usage of the libraries, read the test projects: the
+"WORKING EXAMPLES ON GITHUB" section of each AGENT-README.txt maps each feature
+area to the test file that exercises it. A complete server application with this
+library's Core package is the StreamServerDemo sample of
+https://github.com/ellisnet/CodeBrix.VideoEncoding.StreamServer
 
 
-TEST PROJECT
-============
+TEST PROJECTS
+=============
+xUnit v3; run them as described in MAINTAINER-README.txt (TESTING). They need no
+camera, no microphone and no other program, and use the loopback network only.
+
+    tests/CodeBrix.VideoEncoding.Streaming.Core.Tests/
+        WebMDocument.cs     a small, strict reader for the live WebM the library
+                            writes
+        RtpReceiver.cs      puts VP8 pictures and Opus packets together again
+                            from RTP packets, and reads the sender reports
+        RtspTestClient.cs   an RTSP client: log-in, UDP and TCP, receiver reports
+        TestHandler.cs      an ILiveServerHandler made of functions
+        RawClient.cs        a TCP client that sends exactly the bytes it is given
+        ManualTime.cs       a clock that moves only when a test says so
+
     tests/CodeBrix.VideoEncoding.Streaming.Tests/
+        TestFiles.cs        makes video files with known pictures and sound
+        StreamViewer.cs     watches a stream; ReceivedStream.cs and
+                            DecodedPicture.cs look at what arrived
 
-The only non-package project in the solution. xUnit v3; run it as described in
-MAINTAINER-README.txt (TESTING). It needs no camera, no microphone, no media
-files and no other program, and it uses the loopback network only.
-
-Helpers in it that are useful for trying things out:
-    WebMDocument.cs     a small, strict reader for the live WebM the library
-                        writes
-    RtpReceiver.cs      puts VP8 pictures and Opus packets together again from
-                        RTP packets, and reads the sender reports
-    RtspTestClient.cs   an RTSP client: log-in, UDP and TCP, receiver reports
-    Publishing/TestRelay.cs   an RTSP server that takes a stream in
-    RawClient.cs        a TCP client that sends exactly the bytes it is given
-    ManualTime.cs       a clock that moves only when a test says so
+    tests/CodeBrix.VideoEncoding.Streaming.Drawing.Tests/
+    tests/CodeBrix.VideoEncoding.Streaming.Drawing.NoSkia.Tests/
+    tests/CodeBrix.VideoEncoding.Streaming.Drawing.GraphicsCore.Tests/
+        The tests in tests/Shared/Drawing/, with one Drawing package each.
+        AnimatedBanner.cs there is a complete animated overlay.
+================================================================================
